@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
@@ -23,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,9 +49,11 @@ import com.mirainikki.app.data.MoodContent
 import com.mirainikki.app.data.PhotoContent
 import com.mirainikki.app.data.Repo
 import com.mirainikki.app.data.TextContent
-import com.mirainikki.app.data.todayLocal
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.Duration
 import java.time.LocalDate
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
 @Composable
@@ -56,7 +61,31 @@ fun HomeScreen() {
     val ctx = LocalContext.current
     val repo = remember { Repo.get(ctx) }
     val scope = rememberCoroutineScope()
-    var selectedDate by remember { mutableStateOf(todayLocal()) }
+    // 「今天」存成状态：跨过午夜时更新，翻页的右边界和日期标签才会跟着变
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val now = ZonedDateTime.now()
+            delay(Duration.between(now, now.toLocalDate().plusDays(1).atStartOfDay(now.zone)).toMillis())
+            today = LocalDate.now()
+        }
+    }
+    // 一页一天：1970-01-01 是第 0 页，今天永远是最后一页（滑不到未来）
+    val pager = rememberPagerState(initialPage = today.toEpochDay().toInt()) { today.toEpochDay().toInt() + 1 }
+    val lastPage = pager.pageCount - 1
+    // 按钮翻页时以哪一页为基准。动画途中 pager 自己记的"停稳页/目标页"都还没跟上（Compose 1.7 在动画
+    // 互相取消时还会把"正在滚动"误置为 false），所以自己记着最后一次要去的那一页；每笔动画结束时只清自己那笔
+    var requested by remember { mutableStateOf<Int?>(null) }
+    val atPage = { requested ?: pager.settledPage }
+    val flip: (Int) -> Unit = { delta ->
+        val to = (atPage() + delta).coerceIn(0, lastPage)
+        requested = to
+        scope.launch {
+            try { pager.animateScrollToPage(to) } finally { if (requested == to) requested = null }
+        }
+    }
+    // 操作（记一条、分享、补记）认这一页：停稳的那一天，按钮动画途中则是要去的那一天
+    val selectedDate = LocalDate.ofEpochDay(atPage().toLong()).toString()
     val entries by remember(selectedDate) { repo.byDateFlow(selectedDate) }.collectAsState(initial = emptyList())
     var sheet by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<EntryEntity?>(null) }
@@ -120,49 +149,38 @@ fun HomeScreen() {
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // 能不能翻在点击时按实时状态判断：动画刚结束那一瞬，enabled 还停在上一帧重组的值上，会吞掉紧跟着的点击
             Text("‹", fontSize = 22.sp, color = Ink2,
-                modifier = Modifier.clickable { selectedDate = shiftDay(selectedDate, -1) }.padding(horizontal = 10.dp, vertical = 4.dp))
+                modifier = Modifier.clickable { if (atPage() > 0) flip(-1) }.padding(horizontal = 10.dp, vertical = 4.dp))
             Text(
-                dayLabel(selectedDate),
+                dayLabel(LocalDate.ofEpochDay(pager.currentPage.toLong()).toString()),
                 fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Ink2,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 modifier = Modifier.weight(1f),
             )
-            val canNext = selectedDate < todayLocal()
+            val canNext = atPage() < lastPage
             Text("›", fontSize = 22.sp, color = if (canNext) Ink2 else Line,
-                modifier = Modifier.clickable(enabled = canNext) { selectedDate = shiftDay(selectedDate, 1) }.padding(horizontal = 10.dp, vertical = 4.dp))
+                modifier = Modifier.clickable { if (atPage() < lastPage) flip(1) }.padding(horizontal = 10.dp, vertical = 4.dp))
             Text("↗ 分享", fontSize = 13.sp, color = AccentDark,
                 modifier = Modifier
                     .clickable { shareReq = ShareRequest.Day(selectedDate, entries) }
                     .padding(horizontal = 6.dp, vertical = 6.dp))
         }
 
-        if (entries.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    if (selectedDate == todayLocal()) "今天还没有记录\n从上面选一个开始吧 🌱"
-                    else "这一天没有记录\n用 ‹ › 可以翻看其他日子",
-                    color = Ink3, fontSize = 14.sp,
-                    lineHeight = 22.sp, modifier = Modifier.padding(bottom = 80.dp),
-                )
-            }
-        } else {
-            LazyColumn(
-                Modifier.fillMaxSize().padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(entries, key = { it.clientId }) { e ->
-                    EntryCardMobile(
-                        e,
-                        onEdit = { editing = e; sheet = e.type },
-                        onShare = { shareReq = ShareRequest.Single(e) },
-                        onDelete = {
-                            scope.launch { repo.deleteEntry(e.clientId) }
-                        },
-                    )
-                }
-                item { Spacer(Modifier.height(16.dp)) }
-            }
+        // 左右滑动翻页：一页就是一天
+        HorizontalPager(
+            state = pager,
+            modifier = Modifier.fillMaxSize(),
+            beyondViewportPageCount = 1, // 相邻的两天提前加载，滑过去就是现成的内容
+        ) { page ->
+            DayList(
+                date = LocalDate.ofEpochDay(page.toLong()).toString(),
+                isToday = page == lastPage,
+                repo = repo,
+                onEdit = { editing = it; sheet = it.type },
+                onShare = { shareReq = ShareRequest.Single(it) },
+                onDelete = { scope.launch { repo.deleteEntry(it.clientId) } },
+            )
         }
     }
 
@@ -213,8 +231,46 @@ fun HomeScreen() {
     }
 }
 
-private fun shiftDay(d: String, days: Int): String =
-    LocalDate.parse(d).plusDays(days.toLong()).toString()
+/** 某一天的记录列表（翻页里的一页） */
+@Composable
+private fun DayList(
+    date: String,
+    isToday: Boolean,
+    repo: Repo,
+    onEdit: (EntryEntity) -> Unit,
+    onShare: (EntryEntity) -> Unit,
+    onDelete: (EntryEntity) -> Unit,
+) {
+    // 初值 null：读出来之前什么都不显示，翻页时不会先闪一下「没有记录」
+    val loaded by remember(date) { repo.byDateFlow(date) }.collectAsState(initial = null)
+    val entries = loaded ?: return
+
+    if (entries.isEmpty()) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(
+                if (isToday) "今天还没有记录\n从上面选一个开始吧 🌱"
+                else "这一天没有记录\n左右滑动或用 ‹ › 翻看其他日子",
+                color = Ink3, fontSize = 14.sp,
+                lineHeight = 22.sp, modifier = Modifier.padding(bottom = 80.dp),
+            )
+        }
+    } else {
+        LazyColumn(
+            Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(entries, key = { it.clientId }) { e ->
+                EntryCardMobile(
+                    e,
+                    onEdit = { onEdit(e) },
+                    onShare = { onShare(e) },
+                    onDelete = { onDelete(e) },
+                )
+            }
+            item { Spacer(Modifier.height(16.dp)) }
+        }
+    }
+}
 
 private fun dayLabel(d: String): String {
     val today = LocalDate.now()
