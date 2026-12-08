@@ -318,7 +318,7 @@ fun EntryCardMobile(e: EntryEntity, onEdit: () -> Unit, onShare: () -> Unit, onD
                 Text(entryEmoji(e.type), fontSize = 13.sp)
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    e.createdAt.timeOf(),
+                    entryTimeLabel(e),
                     fontSize = 11.sp, color = Ink3,
                 )
                 Spacer(Modifier.weight(1f))
@@ -462,7 +462,9 @@ fun entryEmoji(type: String) = when (type) {
     C.TYPE_HABIT -> "✅"; C.TYPE_HEALTH -> "💪"; C.TYPE_DREAM -> "🌙"; else -> "📌"
 }
 
-fun String.timeOf(): String = try {
-    java.time.Instant.parse(this).atZone(java.time.ZoneId.systemDefault())
-        .format(DateTimeFormatter.ofPattern("HH:mm"))
+/** 记录上的时间：当天写的显示钟点；隔了几天才补的，钟点只是写入时刻、对那一天没有意义，改标「补记」 */
+fun entryTimeLabel(e: EntryEntity): String = try {
+    val written = java.time.Instant.parse(e.createdAt).atZone(java.time.ZoneId.systemDefault())
+    if (written.toLocalDate().toString() > e.entryDate) "补记"
+    else written.format(DateTimeFormatter.ofPattern("HH:mm"))
 } catch (_: Exception) { "" }

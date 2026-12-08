@@ -322,7 +322,7 @@ private fun moodWord(score: Int?): String =
 
 /** 单条记录 → head（含时间图标标签）+ 正文行 */
 private fun describe(e: EntryEntity): Pair<String, List<String>> {
-    val time = e.createdAt.timeOf()
+    val time = entryTimeLabel(e)
     val icon = entryEmoji(e.type)
     val tags = C.decodeTags(e.tagsJson)
     val tagStr = if (tags.isEmpty()) "" else "（${tags.joinToString(" ") { "#$it" }}）"

@@ -39,6 +39,15 @@ export function fmtTime(iso: string): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
+/** 记录上的时间：当天写的显示钟点；隔了几天才补的，钟点只是写入时刻、对那一天没有意义，改标「补记」 */
+export function entryTimeLabel(entry: { createdAt: string; entryDate: string }): string {
+  const d = new Date(entry.createdAt);
+  if (isNaN(d.getTime())) return fmtTime(entry.createdAt);
+  const p = (n: number) => String(n).padStart(2, '0');
+  const written = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  return written > entry.entryDate ? '补记' : fmtTime(entry.createdAt);
+}
+
 export function todayStr(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;

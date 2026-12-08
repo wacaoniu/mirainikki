@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { Entry } from '../types';
-import { TYPE_META, moodOf, fmtTime } from '../constants';
+import { TYPE_META, moodOf, entryTimeLabel } from '../constants';
 import { api } from '../api';
 
 const base = () => localStorage.getItem('sd_base') || '';
@@ -21,7 +21,7 @@ export default function EntryCard({ entry, onEdit, onChanged }: {
         <button className="btn ghost" onClick={() => onEdit(entry)} style={{ padding: '4px 8px' }}>编辑</button>
         <button className="btn ghost" onClick={del} style={{ padding: '4px 8px', color: 'var(--danger)' }}>删除</button>
       </div>
-      <div className="entry-time">{TYPE_META[entry.type]?.icon} {fmtTime(entry.createdAt)}</div>
+      <div className="entry-time">{TYPE_META[entry.type]?.icon} {entryTimeLabel(entry)}</div>
 
       {entry.type === 'text' && (
         <div>
